@@ -87,9 +87,9 @@ function renderProgressChart() {
 
   const ctx = canvas.getContext('2d');
   const gradient = ctx.createLinearGradient(0, 0, 0, 280);
-  gradient.addColorStop(0, 'rgba(255, 201, 77, 0.25)');
-  gradient.addColorStop(1, 'rgba(255, 201, 77, 0)');
-  const monoFont = { family: "'JetBrains Mono', monospace", size: 11 };
+  gradient.addColorStop(0, 'rgba(205, 245, 74, 0.35)');
+  gradient.addColorStop(1, 'rgba(205, 245, 74, 0)');
+  const tickFont = { family: "'Plus Jakarta Sans', sans-serif", size: 11, weight: '600' };
 
   state.chartInstance = new Chart(ctx, {
     type: 'line',
@@ -98,15 +98,14 @@ function renderProgressChart() {
       datasets: [{
         label: `${exerciseName} — ${METRICS[metric].label}`,
         data: points.map((p) => Math.round(p.value * 10) / 10),
-        borderColor: '#FFC94D',
+        borderColor: '#CDF54A',
         backgroundColor: gradient,
-        pointBackgroundColor: '#14132B',
-        pointBorderColor: '#FFC94D',
+        pointBackgroundColor: '#1B1D1F',
+        pointBorderColor: '#CDF54A',
         pointBorderWidth: 2,
         pointRadius: 4,
-        pointStyle: 'rect',
-        borderWidth: 2,
-        tension: 0,
+        borderWidth: 2.5,
+        tension: 0.35,
         fill: true,
       }],
     },
@@ -115,8 +114,8 @@ function renderProgressChart() {
       maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { ticks: { color: '#9D99CF', font: monoFont }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        y: { ticks: { color: '#9D99CF', font: monoFont }, grid: { color: 'rgba(255,255,255,0.05)' } },
+        x: { ticks: { color: '#9AA0A8', font: tickFont }, grid: { display: false }, border: { display: false } },
+        y: { ticks: { color: '#9AA0A8', font: tickFont }, grid: { color: 'rgba(255,255,255,0.07)' }, border: { display: false } },
       },
     },
   });

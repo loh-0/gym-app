@@ -1,8 +1,11 @@
 // Network-first for this app's own files, so a new deploy shows up on the next
 // open instead of the one after; the cache is only an offline fallback.
+// Requests use cache: 'no-cache' so the browser revalidates every file with the
+// server (cheap 304s) — otherwise GitHub Pages' 10-minute HTTP caching can serve
+// a new index.html alongside an old stylesheet or module and break the app.
 // Supabase API calls and CDN scripts are deliberately left untouched so data is
 // always fetched live and writes are never intercepted.
-const CACHE_NAME = 'gym-log-v3';
+const CACHE_NAME = 'gym-log-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -15,7 +18,6 @@ const APP_SHELL = [
   './js/main.js',
   './js/config.js',
   './js/data.js',
-  './js/fx.js',
   './js/nav.js',
   './js/program.js',
   './js/state.js',
@@ -23,7 +25,6 @@ const APP_SHELL = [
   './js/timer.js',
   './js/utils.js',
   './js/views/history.js',
-  './js/views/profile.js',
   './js/views/progress.js',
   './js/views/summary.js',
   './js/views/today.js',
@@ -31,7 +32,9 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(APP_SHELL.map((path) => new Request(path, { cache: 'no-cache' })))
+    )
   );
   self.skipWaiting();
 });
@@ -52,7 +55,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const clone = response.clone();

@@ -16,7 +16,7 @@ export const state = {
   dataLoaded: false,
   sessions: [],           // all of the user's sessions, loaded once after login
   sets: [],               // all of the user's logged sets, loaded once after login
-  derived: null,          // XP, PRs, streaks, badges — see stats.js computeAll()
+  derived: null,          // PRs and weekly counts — see stats.js computeAll()
   activeSession: null,    // the session in the Today view: today's, or a past one being edited
   dayNumber: 1,
   extraSets: {},          // exerciseName -> number of extra "+ Add Set" rows this session

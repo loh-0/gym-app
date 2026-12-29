@@ -1,5 +1,5 @@
 import { supabase } from './config.js';
-import { state, onDataChanged } from './state.js';
+import { state, onDataChanged, notifyDataChanged, saveUnit } from './state.js';
 import { computeAll } from './stats.js';
 import * as db from './data.js';
 import { todayStr, showToast } from './utils.js';
@@ -8,21 +8,32 @@ import { stopRest, wireRestTimer } from './timer.js';
 import { openSession, renderToday, wireToday } from './views/today.js';
 import { renderHistory, wireHistory } from './views/history.js';
 import { renderProgressView, wireProgress } from './views/progress.js';
-import { renderProfile, wireProfile } from './views/profile.js';
 import { closeSummary, wireSummary } from './views/summary.js';
 
 // ============================================================
 // DERIVED STATS
 // ============================================================
 function recompute() {
-  state.derived = computeAll(state.sessions, state.sets, todayStr(), state.unit);
-  renderLevelChip();
+  state.derived = computeAll(state.sessions, state.sets, todayStr());
 }
 
-function renderLevelChip() {
-  const { level } = state.derived;
-  document.getElementById('level-chip-num').textContent = String(level.level);
-  document.getElementById('level-chip-fill').style.width = `${Math.round(level.pct * 100)}%`;
+// ============================================================
+// UNITS (header toggle)
+// ============================================================
+function renderUnitToggle() {
+  document.querySelectorAll('#unit-toggle button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.unit === state.unit);
+  });
+}
+
+function handleUnitClick(e) {
+  const btn = e.target.closest('[data-unit]');
+  if (!btn || btn.dataset.unit === state.unit) return;
+  saveUnit(btn.dataset.unit);
+  renderUnitToggle();
+  notifyDataChanged();
+  // Weight increments in the Today view's suggestions depend on the unit.
+  if (state.dataLoaded) renderToday();
 }
 
 onDataChanged(() => {
@@ -135,7 +146,7 @@ function handleVisibilityChange() {
 function wireStaticEvents() {
   document.getElementById('login-form').addEventListener('submit', handleLoginSubmit);
   document.getElementById('logout-btn').addEventListener('click', handleLogout);
-  document.getElementById('level-chip').addEventListener('click', () => switchView('profile'));
+  document.getElementById('unit-toggle').addEventListener('click', handleUnitClick);
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
@@ -143,7 +154,6 @@ function wireStaticEvents() {
   wireToday();
   wireHistory();
   wireProgress();
-  wireProfile();
   wireSummary();
   wireRestTimer();
 }
@@ -151,8 +161,8 @@ function wireStaticEvents() {
 async function init() {
   registerView('history', renderHistory);
   registerView('progress', renderProgressView);
-  registerView('profile', renderProfile);
   wireStaticEvents();
+  renderUnitToggle();
   if (!supabase) {
     showConfigError();
     return;

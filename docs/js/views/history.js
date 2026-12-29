@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { PROGRAM, DAY_LABELS, WEEKLY_TARGET } from '../program.js';
+import { programFor, DAY_LABELS, WEEKLY_TARGET } from '../program.js';
 import { escapeHtml, todayStr, addDays, formatDateLong, formatSet, ICONS } from '../utils.js';
 import { sessionCompletion } from '../stats.js';
 import { switchView } from '../nav.js';
@@ -7,7 +7,7 @@ import { openSession, renderToday } from './today.js';
 import { openSummary } from './summary.js';
 
 const HEATMAP_WEEKS = 26;
-const TIER_LABELS = { full: 'Full session', quick: 'Quick session', partial: 'Partial session' };
+const TIER_LABELS = { full: 'Full workout', quick: 'Short version', partial: 'Partial workout' };
 
 // ============================================================
 // HISTORY VIEW
@@ -19,7 +19,7 @@ export function renderHistory() {
 }
 
 // GitHub-style grid: one column per week (Mon at top), plus a bar under each
-// column showing whether that week hit the target, used a freeze, or missed.
+// column showing whether that week hit the target or missed it.
 function renderHeatmap() {
   const { index, weeks } = state.derived;
   const sessionDates = new Set(index.sessionsAsc.map((s) => s.date));
@@ -31,7 +31,6 @@ function renderHeatmap() {
     const wk = addDays(start, 7 * w);
     let status = '';
     if (weeks.metWeeks.has(wk)) status = 'met';
-    else if (weeks.frozenWeeks.has(wk)) status = 'frozen';
     else if (wk === weeks.currentWeek) status = 'current';
     else if (weeks.firstWeek && wk >= weeks.firstWeek) status = 'missed';
     if (status === 'met') metInWindow++;
@@ -45,7 +44,7 @@ function renderHeatmap() {
     html += `<div class="hm-col">${cells}<div class="hm-week ${status}"></div></div>`;
   }
   document.getElementById('heatmap').innerHTML = html;
-  document.getElementById('heatmap-summary').textContent = `${metInWindow}/${HEATMAP_WEEKS} weeks at ${WEEKLY_TARGET}+ sessions`;
+  document.getElementById('heatmap-summary').textContent = `${metInWindow} of the last ${HEATMAP_WEEKS} weeks had ${WEEKLY_TARGET}+ workouts`;
 }
 
 function renderCalendar() {
@@ -93,7 +92,7 @@ function renderSessionDetail(dateStr) {
     container.innerHTML = '';
     return;
   }
-  const { index, xp, prs } = state.derived;
+  const { index, prs } = state.derived;
   const session = index.sessionsAsc.find((s) => s.date === dateStr);
   if (!session) {
     container.innerHTML = `
@@ -110,7 +109,7 @@ function renderSessionDetail(dateStr) {
   for (const s of index.setsBySession[session.id]) {
     (byExercise[s.exercise_name] ||= []).push(s);
   }
-  const exerciseOrder = PROGRAM[session.day_number].map((e) => e.name);
+  const exerciseOrder = programFor(session.day_number, session.date).map((e) => e.name);
   const orderedNames = [
     ...exerciseOrder.filter((n) => byExercise[n]),
     ...Object.keys(byExercise).filter((n) => !exerciseOrder.includes(n)),
@@ -119,8 +118,8 @@ function renderSessionDetail(dateStr) {
   const tier = sessionCompletion(index, session).tier;
 
   let html = `
-    <h3>${escapeHtml(formatDateLong(dateStr))} — ${escapeHtml(DAY_LABELS[session.day_number])}</h3>
-    <div class="detail-meta">${TIER_LABELS[tier]} · <strong>+${xp.bySession[session.id].total} XP</strong></div>`;
+    <h3>${escapeHtml(formatDateLong(dateStr))} · ${escapeHtml(DAY_LABELS[session.day_number])}</h3>
+    <div class="detail-meta">${TIER_LABELS[tier]} · ${index.setsBySession[session.id].length} sets</div>`;
   for (const name of orderedNames) {
     const setsForEx = byExercise[name].slice().sort((a, b) => a.set_number - b.set_number);
     const altNote = setsForEx.find((s) => s.is_alternative && s.alternative_note);

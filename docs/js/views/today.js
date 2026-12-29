@@ -1,19 +1,27 @@
 import { state, notifyDataChanged } from '../state.js';
-import { PROGRAM, ACTIVE_DAYS, DAY_LABELS, WEEKLY_TARGET, QUICK_LIFT_COUNT, findExerciseInProgram } from '../program.js';
+import { programFor, ACTIVE_DAYS, DAY_LABELS, WEEKLY_TARGET, QUICK_LIFT_COUNT, findExerciseInProgram } from '../program.js';
 import {
-  escapeHtml, todayStr, formatDateLong, formatDateShort, formatRest, formatNumber, formatSet,
-  formatWeekday, daysBetween, isoWeekNumber, weekStartStr, showToast, ICONS,
+  escapeHtml, todayStr, addDays, parseDate, formatDateLong, formatDateShort, formatRest, formatNumber, formatSet,
+  daysBetween, showToast, ICONS,
 } from '../utils.js';
-import { XP, setsFor, sessionCompletion, suggestProgression } from '../stats.js';
+import { setsFor, sessionCompletion, suggestProgression } from '../stats.js';
 import * as db from '../data.js';
 import { startRest, stopRest, primeAudio } from '../timer.js';
-import { celebrate, floatXp } from '../fx.js';
 import { openSummary, formatPr } from './summary.js';
 
 // Each card is 'done', 'focus' (the next thing to do), 'next' (a later main
 // lift) or 'optional'. Kept from the last render so we only re-render the list
 // when one of them changes.
 let cardStates = {};
+
+// The exercises for the session being shown, as programmed on its date.
+function activeProgram() {
+  return programFor(state.dayNumber, state.activeSession.date);
+}
+
+function findActiveExercise(name) {
+  return findExerciseInProgram(state.dayNumber, state.activeSession.date, name);
+}
 
 // ============================================================
 // ACTIVE SESSION
@@ -56,7 +64,7 @@ function computeExtraSetsFromExisting() {
   state.alternativeDrafts = {};
   if (!state.activeSession.id) return;
   const sessionSets = state.sets.filter((s) => s.session_id === state.activeSession.id);
-  for (const ex of PROGRAM[state.dayNumber]) {
+  for (const ex of activeProgram()) {
     const logged = sessionSets.filter((s) => s.exercise_name === ex.name);
     if (logged.length === 0) continue;
     const maxSetNum = Math.max(...logged.map((s) => s.set_number));
@@ -141,7 +149,7 @@ function isExerciseDone(ex) {
 function computeCardStates() {
   const result = {};
   let focusName = null;
-  for (const ex of PROGRAM[state.dayNumber]) {
+  for (const ex of activeProgram()) {
     if (isExerciseDone(ex)) {
       result[ex.name] = 'done';
     } else if (!ex.optional && !focusName) {
@@ -152,7 +160,7 @@ function computeCardStates() {
     }
   }
   if (!focusName) {
-    const firstOptional = PROGRAM[state.dayNumber].find((ex) => result[ex.name] === 'optional');
+    const firstOptional = activeProgram().find((ex) => result[ex.name] === 'optional');
     if (firstOptional) result[firstOptional.name] = 'focus';
   }
   return result;
@@ -182,9 +190,12 @@ export function renderToday() {
   const isToday = sess.date === todayStr();
   document.getElementById('edit-banner').classList.toggle('hidden', isToday);
   document.getElementById('edit-banner-date').textContent = formatDateLong(sess.date);
+  const hour = new Date().getHours();
+  document.getElementById('today-greeting').textContent = !isToday ? 'Past workout'
+    : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   document.getElementById('today-day-label').textContent = `Day ${state.dayNumber} · ${DAY_LABELS[state.dayNumber]}`;
   document.getElementById('today-date-label').textContent = formatDateLong(sess.date);
-  document.getElementById('finish-btn').textContent = isToday ? 'Complete quest' : 'View session summary';
+  document.getElementById('finish-btn').textContent = isToday ? 'Finish workout' : 'View session summary';
   renderDayPicker();
   renderExerciseList();
   updateProgressUi();
@@ -192,22 +203,22 @@ export function renderToday() {
 
 function renderExerciseList() {
   cardStates = computeCardStates();
-  const program = PROGRAM[state.dayNumber];
+  const program = activeProgram();
   const main = program.filter((e) => !e.optional);
   const optional = program.filter((e) => e.optional);
   document.getElementById('exercise-list').innerHTML =
     main.map((ex, i) => buildExerciseCardHtml(ex, cardStates[ex.name], `Step ${i + 1}/${main.length}`)).join('') +
     (optional.length
-      ? `<div class="optional-label"><span>Side quests</span><span>+${XP.set + XP.optionalSetBonus} XP per set</span></div>`
+      ? '<div class="optional-label"><span>Optional</span><span>If you have time and energy</span></div>'
       : '') +
-    optional.map((ex) => buildExerciseCardHtml(ex, cardStates[ex.name], 'Side quest')).join('');
+    optional.map((ex) => buildExerciseCardHtml(ex, cardStates[ex.name], 'Optional')).join('');
   updatePrBadges();
 }
 
 // Everything on the Today view that depends on derived stats, without touching
 // the set inputs.
 export function updateProgressUi() {
-  updateHero();
+  updateWeekCard();
   updateSessionProgress();
   updateSessionStatus();
   updatePrBadges();
@@ -215,56 +226,52 @@ export function updateProgressUi() {
 }
 
 function formatLastWorkoutLabel(days) {
-  if (days == null) return 'No workouts yet';
-  if (days === 0) return 'Last: today';
-  return `Last: ${days}d ago`;
+  if (days == null) return 'No workouts logged yet';
+  if (days === 0) return 'Last workout: today';
+  if (days === 1) return 'Last workout: yesterday';
+  return `Last workout: ${days} days ago`;
 }
 
-function updateHero() {
-  const { level, weeks, index } = state.derived;
-  document.getElementById('hero-level').textContent = String(level.level);
-  document.getElementById('hero-title').textContent = level.title;
-  document.getElementById('hero-xp-fill').style.width = `${Math.round(level.pct * 100)}%`;
-  document.getElementById('hero-xp-into').textContent = formatNumber(level.into, 0);
-  document.getElementById('hero-xp-span').textContent = formatNumber(level.span, 0);
-
+// Mon-Sun chips for the current week: lime for a logged workout, dark for today.
+function updateWeekCard() {
+  const { weeks, index } = state.derived;
+  const today = todayStr();
   const met = weeks.currentCount >= WEEKLY_TARGET;
-  document.getElementById('quest-title').textContent = `Quest · Week ${isoWeekNumber(todayStr())}`;
-  const reward = document.getElementById('quest-reward');
-  reward.textContent = met ? `Complete · +${XP.weeklyQuest} XP` : `Reward ${XP.weeklyQuest} XP`;
-  reward.classList.toggle('complete', met);
+  const countEl = document.getElementById('week-count');
+  countEl.textContent = met
+    ? `${weeks.currentCount} of ${WEEKLY_TARGET} · target hit`
+    : `${weeks.currentCount} of ${WEEKLY_TARGET} workouts`;
+  countEl.classList.toggle('met', met);
 
-  const thisWeek = index.sessionsAsc.filter((s) => weekStartStr(s.date) === weeks.currentWeek);
-  const taskCount = Math.max(WEEKLY_TARGET, thisWeek.length);
-  document.getElementById('quest-tasks').innerHTML = Array.from({ length: taskCount }, (_, i) => {
-    const sess = thisWeek[i];
-    if (sess) {
-      return `<div class="quest-task done"><span class="quest-check">${ICONS.check}</span><span>Session ${i + 1} · ${escapeHtml(formatWeekday(sess.date))} · ${escapeHtml(DAY_LABELS[sess.day_number])}</span></div>`;
-    }
-    const isLastNeeded = i === WEEKLY_TARGET - 1;
-    return `<div class="quest-task"><span class="quest-check"></span><span>Session ${i + 1}</span>${isLastNeeded ? `<em>+${XP.weeklyQuest} XP</em>` : ''}</div>`;
+  const workoutDates = new Set(index.sessionsAsc.map((s) => s.date));
+  document.getElementById('week-strip').innerHTML = Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(weeks.currentWeek, i);
+    const classes = [
+      'week-day',
+      workoutDates.has(day) ? 'done' : '',
+      day === today ? 'today' : '',
+      day > today ? 'future' : '',
+    ].filter(Boolean).join(' ');
+    const letter = parseDate(day).toLocaleDateString(undefined, { weekday: 'narrow' });
+    return `<div class="${classes}"><span>${escapeHtml(letter)}</span><b>${Number(day.slice(8))}</b></div>`;
   }).join('');
 
-  document.getElementById('stat-streak').textContent = `${weeks.streak} wk${weeks.streak === 1 ? '' : 's'}`;
-  document.getElementById('stat-freezes').textContent = weeks.freezes > 0
-    ? `${weeks.freezes} freeze${weeks.freezes === 1 ? '' : 's'}`
-    : '';
   const last = index.sessionsAsc[index.sessionsAsc.length - 1];
-  document.getElementById('stat-last').textContent = formatLastWorkoutLabel(last ? daysBetween(last.date, todayStr()) : null);
+  document.getElementById('stat-last').textContent = formatLastWorkoutLabel(last ? daysBetween(last.date, today) : null);
 }
 
 function updateSessionStatus() {
   const el = document.getElementById('session-status');
-  const main = PROGRAM[state.dayNumber].filter((e) => !e.optional);
+  const main = activeProgram().filter((e) => !e.optional);
   const completion = sessionCompletion(state.derived.index, state.activeSession);
   const hasQuickOption = main.length > QUICK_LIFT_COUNT;
   el.classList.toggle('good', completion.quick);
   if (completion.full) {
-    el.textContent = 'All main lifts done. Side quests earn bonus XP.';
+    el.textContent = 'All main lifts done. Add any optional movements if you have time.';
   } else if (completion.quick && hasQuickOption) {
-    el.textContent = 'Quick session done. Finish now, or keep going for the full-session bonus.';
+    el.textContent = 'Short version done. Finish now, or keep going for the full workout.';
   } else if (hasQuickOption) {
-    el.textContent = `Short on time? Stopping after ${main[QUICK_LIFT_COUNT - 1].name} still counts as a quick session.`;
+    el.textContent = `Short on time? You can stop after ${main[QUICK_LIFT_COUNT - 1].name}.`;
   } else {
     el.textContent = '';
   }
@@ -292,14 +299,14 @@ function renderDayPicker() {
   }).join('');
 }
 
-// Main-lift sets logged vs prescribed, one segment per set. Extra sets beyond
-// the prescription don't count.
+// Main-lift sets logged vs prescribed. Extra sets beyond the prescription
+// don't count.
 function updateSessionProgress() {
-  const mandatory = PROGRAM[state.dayNumber].filter((e) => !e.optional);
+  const mandatory = activeProgram().filter((e) => !e.optional);
   const total = mandatory.reduce((sum, e) => sum + e.sets, 0);
   const logged = mandatory.reduce((sum, ex) => sum + Math.min(ex.sets, getLoggedSets(ex.name).length), 0);
-  document.getElementById('ring-value').textContent = `${logged}/${total}`;
-  document.getElementById('session-progress').innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < logged ? 'on' : ''}"></i>`).join('');
+  document.getElementById('ring-value').textContent = `${logged}/${total} sets`;
+  document.getElementById('session-progress-fill').style.width = `${total ? (logged / total) * 100 : 0}%`;
 }
 
 function doneSummary(ex) {
@@ -334,8 +341,7 @@ function buildExerciseCardHtml(ex, cardState, stepLabel) {
         </div>
         <div class="exercise-summary">${cardState === 'done' ? escapeHtml(doneSummary(ex)) : ''}</div>
         <div class="exercise-meta">
-          <span class="meta-pill"><strong>${ex.sets} × ${escapeHtml(repLabel)}</strong></span>
-          <span class="meta-pill">${formatRest(ex.restSeconds)}</span>
+          <span>${ex.sets} × ${escapeHtml(repLabel)}</span><span class="dot">·</span><span>${formatRest(ex.restSeconds)}</span>
         </div>
         ${tipHtml}
         <span class="collapse-toggle">${expanded ? '▾' : '▸'}</span>
@@ -430,41 +436,14 @@ function readNumber(input, fallback) {
   return fallback != null ? Number(fallback) : null;
 }
 
-function snapshot() {
-  const d = state.derived;
-  return {
-    xp: d.xp.total,
-    level: d.level.level,
-    prs: new Set((d.prs.bySession[state.activeSession.id] || []).map((p) => p.exercise)),
-    badges: new Set(d.badges.filter((b) => b.unlocked).map((b) => b.id)),
-    weekMet: d.weeks.metWeeks.has(weekStartStr(state.activeSession.date)),
-  };
+function sessionPrExercises() {
+  return new Set((state.derived.prs.bySession[state.activeSession.id] || []).map((p) => p.exercise));
 }
 
-function announceGains(before) {
-  const d = state.derived;
-  const after = snapshot();
-  let party = false;
-  for (const pr of d.prs.bySession[state.activeSession.id] || []) {
-    if (before.prs.has(pr.exercise)) continue;
-    showToast(`New PR · ${formatPr(pr, state.unit)}`, 'win');
-    party = true;
+function announceNewPrs(before) {
+  for (const pr of state.derived.prs.bySession[state.activeSession.id] || []) {
+    if (!before.has(pr.exercise)) showToast(`New PR · ${formatPr(pr, state.unit)}`, 'win');
   }
-  if (!before.weekMet && after.weekMet) {
-    showToast(`Quest complete · +${XP.weeklyQuest} XP`, 'win');
-    party = true;
-  }
-  for (const badge of d.badges) {
-    if (!badge.unlocked || before.badges.has(badge.id)) continue;
-    showToast(`Achievement unlocked · ${badge.name}`, 'win');
-    party = true;
-  }
-  if (after.level > before.level) {
-    showToast(`Level up · Lv ${after.level} ${d.level.title}`, 'level');
-    party = true;
-  }
-  if (party) celebrate();
-  return after;
 }
 
 async function handleLogSet(exerciseName, setNumber, buttonEl) {
@@ -487,7 +466,7 @@ async function handleLogSet(exerciseName, setNumber, buttonEl) {
 
   primeAudio();
   buttonEl.disabled = true;
-  const before = snapshot();
+  const prsBefore = sessionPrExercises();
   try {
     const session = await ensureActiveSessionPersisted();
     const draft = state.alternativeDrafts[exerciseName];
@@ -516,13 +495,11 @@ async function handleLogSet(exerciseName, setNumber, buttonEl) {
     buttonEl.classList.add('pop');
 
     notifyDataChanged();
-    const after = announceGains(before);
-    // Float before any re-render detaches the button.
-    floatXp(buttonEl, after.xp - before.xp);
+    announceNewPrs(prsBefore);
     refreshCardsIfStateChanged(exerciseName);
     updateProgressUi();
     if (!logged) {
-      const ex = findExerciseInProgram(state.dayNumber, exerciseName);
+      const ex = findActiveExercise(exerciseName);
       if (ex && state.activeSession.date === todayStr()) startRest(ex.restSeconds, exerciseName);
     } else {
       showToast(`Updated ${exerciseName} set ${setNumber}`);
@@ -536,7 +513,7 @@ async function handleLogSet(exerciseName, setNumber, buttonEl) {
 }
 
 // Removing the last set of a session removes the session too, so an empty
-// session never counts toward the weekly quest.
+// session never counts toward the weekly target.
 async function handleRemoveSet(logged, row, buttonEl) {
   if (!confirm(`Remove ${logged.exercise_name} set ${logged.set_number}?`)) return;
   buttonEl.disabled = true;
@@ -550,7 +527,7 @@ async function handleRemoveSet(logged, row, buttonEl) {
       state.activeSession = { id: null, date: state.activeSession.date, day_number: state.dayNumber, user_id: state.user.id };
     }
     notifyDataChanged();
-    const ex = findExerciseInProgram(state.dayNumber, logged.exercise_name);
+    const ex = findActiveExercise(logged.exercise_name);
     row.outerHTML = buildSetRowHtml(ex, logged.set_number, getSuggestion(ex));
     refreshCardsIfStateChanged(logged.exercise_name);
     updateProgressUi();
@@ -566,7 +543,7 @@ function handleAddSet(exerciseName, card) {
   const table = card.querySelector('.sets-table');
   const newSetNumber = table.querySelectorAll('.set-row').length + 1;
   state.extraSets[exerciseName] = (state.extraSets[exerciseName] || 0) + 1;
-  const ex = findExerciseInProgram(state.dayNumber, exerciseName);
+  const ex = findActiveExercise(exerciseName);
   table.insertAdjacentHTML('beforeend', buildSetRowHtml(ex, newSetNumber, getSuggestion(ex)));
 }
 
