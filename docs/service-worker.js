@@ -5,7 +5,7 @@
 // a new index.html alongside an old stylesheet or module and break the app.
 // Supabase API calls and CDN scripts are deliberately left untouched so data is
 // always fetched live and writes are never intercepted.
-const CACHE_NAME = 'gym-log-v5';
+const CACHE_NAME = 'gym-log-v6';
 const APP_SHELL = [
   './',
   './index.html',
